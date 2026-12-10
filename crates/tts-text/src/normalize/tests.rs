@@ -82,11 +82,36 @@ fn oversized_and_leading_zero_numbers_go_digit_by_digit() {
 }
 
 #[test]
+fn numbers_longer_than_twenty_digits_are_read_fully_digit_by_digit() {
+    assert_eq!(
+        words("12345678901234567890123", Lang::EnUs),
+        "one two three four five six seven eight nine zero one two three four five six seven eight nine zero one two three"
+    );
+    assert_eq!(
+        words("1234567890123456789000123", Lang::EnUs),
+        "one two three four five six seven eight nine zero one two three four five six seven eight nine zero zero zero one two three"
+    );
+}
+
+#[test]
 fn negatives_and_decimals() {
     assert_eq!(words("-5", Lang::EnUs), "minus five");
     assert_eq!(words("3.14", Lang::EnUs), "three point one four");
     assert_eq!(words(".5", Lang::EnUs), "point five");
     assert_eq!(words("-2.5", Lang::EnUs), "minus two point five");
+}
+
+#[test]
+fn hyphen_inside_a_name_is_not_minus() {
+    for s in ["COVID-19", "F-16", "B-52", "Windows-11", "Route-66", "pre-2020"] {
+        let tokens = normalize(s, Lang::EnUs).unwrap();
+        assert!(!tokens.contains(&Token::Word("minus".into())), "{s:?} produced minus: {tokens:?}");
+    }
+    assert!(words("Temp: -5", Lang::EnUs).ends_with("minus five"));
+    assert!(words("(-5)", Lang::EnUs).contains("minus five"));
+    for s in ["x=-5", "\"-5\"", ",-5", "Temp:-5"] {
+        assert!(words(s, Lang::EnUs).contains("minus five"), "{s:?} lost its sign");
+    }
 }
 
 #[test]
@@ -133,19 +158,22 @@ fn money() {
     assert_eq!(words("$1.00", Lang::EnUs), "one dollar");
     assert_eq!(words("$1.5", Lang::EnUs), "one dollar and fifty cents");
     assert_eq!(words("$2.5", Lang::EnUs), "two dollars and fifty cents");
-    assert_eq!(words("$0.5", Lang::EnUs), "zero dollars and fifty cents");
+    assert_eq!(words("$0.5", Lang::EnUs), "fifty cents");
     assert_eq!(words("$1.05", Lang::EnUs), "one dollar and five cents");
     assert_eq!(words("The price is $1.5.", Lang::EnUs), words("The price is $1.50.", Lang::EnUs));
     assert_eq!(words("£1.5", Lang::EnGb), "one pound and fifty pence");
     assert_eq!(words("€1.5", Lang::EnUs), "one euro and fifty cents");
     assert_eq!(words("$5.05", Lang::EnUs), "five dollars and five cents");
-    assert_eq!(words("$0.75", Lang::EnUs), "zero dollars and seventy-five cents");
+    assert_eq!(words("$0.75", Lang::EnUs), "seventy-five cents");
     assert_eq!(words("$1,234.56", Lang::EnUs), "one thousand two hundred thirty-four dollars and fifty-six cents");
     assert_eq!(words("€2", Lang::EnUs), "two euros");
     assert_eq!(words("€1", Lang::EnUs), "one euro");
     assert_eq!(words("£2.50", Lang::EnUs), "two pounds and fifty pence");
     assert_eq!(words("£1", Lang::EnUs), "one pound");
-    assert_eq!(words("$0.50", Lang::EnUs), "zero dollars and fifty cents");
+    assert_eq!(words("$0.50", Lang::EnUs), "fifty cents");
+    assert_eq!(words("$0.99", Lang::EnUs), "ninety-nine cents");
+    assert_eq!(words("$0.01", Lang::EnUs), "one cent");
+    assert_eq!(words("$0", Lang::EnUs), "zero dollars");
 }
 
 #[test]
@@ -276,6 +304,17 @@ fn dates() {
 }
 
 #[test]
+fn a_day_the_month_does_not_have_is_not_read_as_a_date() {
+    for (text, lang) in [("2/31/2026", Lang::EnUs), ("4/31/2026", Lang::EnUs), ("2/29/2027", Lang::EnUs), ("31/4/2026", Lang::EnGb)] {
+        let spoken = words(text, lang);
+        // read literally: both slashes spoken, neither pair taken as a fraction
+        assert_eq!(spoken.matches("slash").count(), 2, "{text} read as {spoken:?}");
+    }
+    assert_eq!(words("2/29/2028", Lang::EnUs), "February twenty-ninth twenty twenty-eight");
+    assert_eq!(words("29/2/2028", Lang::EnGb), "the twenty-ninth of February twenty twenty-eight");
+}
+
+#[test]
 fn digit_groups() {
     assert_eq!(words("555-0134", Lang::EnUs), "five five five zero one three four");
     assert_eq!(words("555-0134-22", Lang::EnUs), "five five five zero one three four two two");
@@ -299,6 +338,20 @@ fn abbreviations() {
     // An abbreviation's dot never ends the sentence.
     let tokens = normalize("Call Dr. Smith. Now.", Lang::EnUs).unwrap();
     assert_eq!(flat(&tokens), "Call doctor Smith | Now |");
+}
+
+#[test]
+fn no_before_a_number_reads_as_number_and_does_not_end_the_sentence() {
+    for text in ["No. 5", "no. 5", "NO. 5", "No.5", "No.\u{a0}5", "No.\u{202f}5"] {
+        assert_eq!(flat(&normalize(text, Lang::EnUs).unwrap()), "number five", "{text:?}");
+    }
+    assert_eq!(flat(&normalize("Track No. 3 plays next.", Lang::EnUs).unwrap()), "Track number three plays next |");
+    assert!(words("Nocturne No. 1", Lang::EnGb).ends_with("number one"));
+    // Without a number right after it, the dot after "no" is still a full stop.
+    assert_eq!(flat(&normalize("I said no. Then I left.", Lang::EnUs).unwrap()), "I said no | Then I left |");
+    assert_eq!(flat(&normalize("Yes or no.  5 people voted.", Lang::EnUs).unwrap()), "Yes or no | five people voted |");
+    assert_eq!(flat(&normalize("No.\n5 people voted.", Lang::EnUs).unwrap()), "No | five people voted |");
+    assert_eq!(flat(&normalize("No.", Lang::EnUs).unwrap()), "No |");
 }
 
 #[test]
@@ -506,6 +559,19 @@ fn british_vs_american() {
 }
 
 #[test]
+fn currency_followed_by_scale_word_reads_scale_before_unit() {
+    assert_eq!(words("$5 million", Lang::EnUs), "five million dollars");
+    assert_eq!(words("$2.5 billion", Lang::EnUs), "two point five billion dollars");
+    assert_eq!(words("worth $40 billion.", Lang::EnUs), "worth forty billion dollars |");
+    assert_eq!(words("$1 million", Lang::EnUs), "one million dollars");
+    assert_eq!(words("£3 Thousand", Lang::EnGb), "three thousand pounds");
+    assert_eq!(words("€1.5 trillion", Lang::EnUs), "one point five trillion euros");
+    // No scale word: unchanged. A longer word is not a scale word.
+    assert_eq!(words("$5 millions", Lang::EnUs), "five dollars millions");
+    assert_eq!(words("$2.50 now", Lang::EnUs), "two dollars and fifty cents now");
+}
+
+#[test]
 fn sentence_final_numbers_end_the_sentence() {
     assert_eq!(words("in 1999.", Lang::EnUs), "in nineteen ninety-nine |");
     assert_eq!(words("costs $1,234,567.", Lang::EnUs), "costs one million two hundred thirty-four thousand five hundred sixty-seven dollars |");
@@ -530,4 +596,18 @@ fn year_rule_survives_punctuation() {
     assert_eq!(words("1999!", Lang::EnUs), "nineteen ninety-nine |!");
     assert_eq!(words("(1999)", Lang::EnUs), "( nineteen ninety-nine )");
     assert_eq!(words("in 1999.", Lang::EnGb), "in nineteen ninety-nine |");
+}
+
+/// A currency amount whose digit run passes the cap must still be read digit by digit:
+/// the run is consumed as a whole, not only up to the cap. The leftover used to be spoken
+/// as a cardinal, so a `$` followed by 25 digits ended in "four hundred fifty-six billion".
+#[test]
+fn money_run_past_the_cap_is_read_digit_by_digit() {
+    assert_eq!(words("$123456789012345", Lang::EnUs), "one two three four five six seven eight nine zero one two three four five");
+    assert_eq!(
+        words("$1234567890123456789012345", Lang::EnUs),
+        "one two three four five six seven eight nine zero one two three four five six seven eight nine zero one two three four five"
+    );
+    // At or below the cap nothing changes: an amount still goes through the amount path.
+    assert_eq!(words("$12.50", Lang::EnUs), "twelve dollars and fifty cents");
 }
