@@ -1,2 +1,4 @@
-mod download_pacing;
-mod recovery_policy;
+mod diag;
+mod hostmode;
+mod names;
+mod pictures;
